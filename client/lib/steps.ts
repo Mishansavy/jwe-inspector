@@ -62,5 +62,5 @@ export const FAILURE_MESSAGES: Record<StepId, string> = {
   header: "The header could not be read or names an unsupported algorithm.",
   unwrap: "RSA-OAEP could not open the encrypted key with this private key.",
   decrypt: "The tag check failed: the header, ciphertext or tag changed.",
-  read: "The plaintext is not valid JSON.",
+  read: "The plaintext is not the JSON this page expects.",
 };

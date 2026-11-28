@@ -55,5 +55,9 @@ export async function decryptAndVerify(parts: TokenParts, contentKey: Uint8Array
 }
 
 export function readPayload(plaintext: Uint8Array): PoemPayload {
-  return JSON.parse(new TextDecoder().decode(plaintext)) as PoemPayload;
+  const data = JSON.parse(new TextDecoder().decode(plaintext)) as Partial<PoemPayload> | null;
+  if (typeof data?.title !== "string" || typeof data.poem !== "string") {
+    throw new Error("Payload is missing a title or poem");
+  }
+  return data as PoemPayload;
 }
