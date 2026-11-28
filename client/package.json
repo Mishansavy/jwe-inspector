@@ -1,5 +1,5 @@
 {
-  "name": "jwe-demo",
+  "name": "jwe-inspector",
   "private": true,
   "engines": {
     "node": ">=18.17"
@@ -22,5 +22,6 @@
     "@types/react": "^18.2.79",
     "@types/react-dom": "^18.2.25",
     "typescript": "^5.4.5"
-  }
+  },
+  "license": "MIT"
 }

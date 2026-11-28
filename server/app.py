@@ -7,7 +7,7 @@ import json
 import os
 import time
 
-app = FastAPI()
+app = FastAPI(title="JWE inspector API")
 
 ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",")]
 
