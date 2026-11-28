@@ -1,30 +1,25 @@
 import { get, set } from 'idb-keyval';
-import { compactDecrypt, importJWK, exportJWK, JWK } from 'jose';
+import { compactDecrypt, exportJWK, calculateJwkThumbprint, JWK } from 'jose';
 
-// bump to v2 so we don't fight cached v1 key_ops
-const PRIVATE_KEY_IDB = 'jwe-demo:v2:privateKeyJWK';
-const PUBLIC_KEY_IDB  = 'jwe-demo:v2:publicKeyJWK';
-const KID_IDB         = 'jwe-demo:v2:kid';
+// v3 stores a non-extractable CryptoKey instead of a private JWK
+const PRIVATE_KEY_IDB = 'jwe-demo:v3:privateKey';
+const PUBLIC_KEY_IDB  = 'jwe-demo:v3:publicKeyJWK';
+const KID_IDB         = 'jwe-demo:v3:kid';
 
-let cachedKid: string | null = null;
-
-export function getKid() {
-  return cachedKid;
-}
+const KEY_WRAP_ALG = 'RSA-OAEP-256';
+const CONTENT_ENC_ALG = 'A256GCM';
 
 export async function ensureKeypair() {
-  const [priv, pub, kid] = await Promise.all([
+  const [privateKey, pubJwk, kid] = await Promise.all([
     get(PRIVATE_KEY_IDB),
     get(PUBLIC_KEY_IDB),
     get(KID_IDB),
   ]);
 
-  if (priv && pub && kid) {
-    cachedKid = kid as string;
-    return { privJwk: priv as JWK, pubJwk: pub as JWK, kid: kid as string };
+  if (privateKey && pubJwk && kid) {
+    return { privateKey: privateKey as CryptoKey, pubJwk: pubJwk as JWK, kid: kid as string };
   }
 
-  // Generate RSA-OAEP keypair in the browser
   const keyPair = await window.crypto.subtle.generateKey(
     {
       name: 'RSA-OAEP',
@@ -32,37 +27,28 @@ export async function ensureKeypair() {
       publicExponent: new Uint8Array([1, 0, 1]),
       hash: 'SHA-256',
     },
-    true,
+    false,
     ['encrypt', 'decrypt']
   );
 
-  const privJwk = await exportJWK(keyPair.privateKey);
-  const pubJwk = await exportJWK(keyPair.publicKey);
+  const publicJwk = await exportJWK(keyPair.publicKey);
+  const newKid = await calculateJwkThumbprint(publicJwk, 'sha256');
 
-  const newKid = crypto.randomUUID();
-
-  // Option B+ for compatibility across libs
-  (pubJwk as any).kid = newKid;
-  (pubJwk as any).alg = 'RSA-OAEP';
-  (pubJwk as any).use = 'enc';
-  (pubJwk as any).key_ops = ['wrapKey', 'encrypt'];
-
-  (privJwk as any).kid = newKid;
-  (privJwk as any).alg = 'RSA-OAEP';
-  (privJwk as any).use = 'enc';
-  (privJwk as any).key_ops = ['unwrapKey', 'decrypt'];
+  publicJwk.kid = newKid;
+  publicJwk.alg = KEY_WRAP_ALG;
+  publicJwk.use = 'enc';
+  publicJwk.key_ops = ['wrapKey', 'encrypt'];
 
   await Promise.all([
-    set(PRIVATE_KEY_IDB, privJwk),
-    set(PUBLIC_KEY_IDB, pubJwk),
+    set(PRIVATE_KEY_IDB, keyPair.privateKey),
+    set(PUBLIC_KEY_IDB, publicJwk),
     set(KID_IDB, newKid),
   ]);
 
-  cachedKid = newKid;
-  return { privJwk, pubJwk, kid: newKid };
+  return { privateKey: keyPair.privateKey, pubJwk: publicJwk, kid: newKid };
 }
 
-export async function registerPublicKey(apiBase: string, pubJwk: any, kid: string) {
+export async function registerPublicKey(apiBase: string, pubJwk: JWK, kid: string) {
   const res = await fetch(`${apiBase}/register-key`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -72,9 +58,10 @@ export async function registerPublicKey(apiBase: string, pubJwk: any, kid: strin
   if (!res.ok) throw new Error(`Register failed: ${res.status}`);
 }
 
-export async function decryptJWE(compactJwe: string, privJwk: any) {
-  const key = await importJWK(privJwk, 'RSA-OAEP');
-  const { plaintext } = await compactDecrypt(compactJwe, key);
-  const text = new TextDecoder().decode(plaintext);
-  return JSON.parse(text);
+export async function decryptJWE(compactJwe: string, privateKey: CryptoKey) {
+  const { plaintext } = await compactDecrypt(compactJwe, privateKey, {
+    keyManagementAlgorithms: [KEY_WRAP_ALG],
+    contentEncryptionAlgorithms: [CONTENT_ENC_ALG],
+  });
+  return JSON.parse(new TextDecoder().decode(plaintext));
 }

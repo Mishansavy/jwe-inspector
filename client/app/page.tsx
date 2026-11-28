@@ -19,7 +19,7 @@ export default function Home() {
     (async () => {
       try {
         // Create/load browser keypair and register pubkey
-        const { privJwk, pubJwk, kid } = await ensureKeypair();
+        const { privateKey, pubJwk, kid } = await ensureKeypair();
         await registerPublicKey(API_BASE, pubJwk, kid);
 
         // Fetch the JWE and decrypt locally
@@ -29,7 +29,7 @@ export default function Home() {
         );
         if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
         const { jwe } = await res.json();
-        const data = (await decryptJWE(jwe, privJwk)) as PoemPayload;
+        const data = (await decryptJWE(jwe, privateKey)) as PoemPayload;
 
         setPoem(data);
       } catch (e: any) {
