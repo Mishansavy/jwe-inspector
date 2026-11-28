@@ -1,7 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from jwcrypto import jwk, jwe
+import base64
 import json
 import time
 
@@ -16,12 +17,38 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory map: kid -> public JWK (dict)
-CLIENT_KEYS: dict[str, dict] = {}
+MAX_CLIENT_KEYS = 10_000
+MIN_RSA_BITS = 2048
+
+# In-memory map: kid (RFC 7638 thumbprint) -> parsed public JWK
+CLIENT_KEYS: dict[str, jwk.JWK] = {}
 
 class RegisterKeyIn(BaseModel):
     kid: str
     public_jwk: dict
+
+@app.middleware("http")
+async def no_store(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+def parse_public_rsa_jwk(raw: dict, kid: str) -> jwk.JWK:
+    try:
+        key = jwk.JWK.from_json(json.dumps(raw))
+    except Exception as e:
+        raise HTTPException(400, f"Invalid JWK: {e}")
+    if key.get("kty") != "RSA":
+        raise HTTPException(400, "Only RSA keys are accepted")
+    if key.has_private:
+        raise HTTPException(400, "JWK must not contain private parameters")
+    modulus = base64.urlsafe_b64decode(key["n"] + "=" * (-len(key["n"]) % 4))
+    if len(modulus) * 8 < MIN_RSA_BITS:
+        raise HTTPException(400, f"RSA modulus must be at least {MIN_RSA_BITS} bits")
+    # Binding kid to the key stops a third party from overwriting someone else's kid
+    if key.thumbprint() != kid:
+        raise HTTPException(400, "kid must be the JWK SHA-256 thumbprint")
+    return key
 
 @app.get("/health")
 def health():
@@ -29,19 +56,17 @@ def health():
 
 @app.post("/register-key")
 def register_key(body: RegisterKeyIn):
-    # Validate it's a usable JWK
-    try:
-        _ = jwk.JWK.from_json(json.dumps(body.public_jwk))
-    except Exception as e:
-        raise HTTPException(400, f"Invalid JWK: {e}")
-    CLIENT_KEYS[body.kid] = body.public_jwk
+    key = parse_public_rsa_jwk(body.public_jwk, body.kid)
+    if body.kid not in CLIENT_KEYS and len(CLIENT_KEYS) >= MAX_CLIENT_KEYS:
+        raise HTTPException(503, "Key store is full")
+    CLIENT_KEYS[body.kid] = key
     return {"ok": True}
 
 @app.get("/secret")
 def get_secret(kid: str):
-    if kid not in CLIENT_KEYS:
+    pub = CLIENT_KEYS.get(kid)
+    if pub is None:
         raise HTTPException(404, "Unknown kid")
-    pub = jwk.JWK.from_json(json.dumps(CLIENT_KEYS[kid]))
 
     # ✨ Your poem payload (plaintext before JWE)
     payload = {
@@ -73,7 +98,7 @@ def get_secret(kid: str):
 
     # Compact JWE using RSA-OAEP + A256GCM
     protected_hdr = json.dumps({
-        "alg": "RSA-OAEP",
+        "alg": "RSA-OAEP-256",
         "enc": "A256GCM",
         "kid": kid,
         "typ": "JWE"
