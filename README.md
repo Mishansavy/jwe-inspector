@@ -12,11 +12,11 @@ A compact JWE is five base64url strings joined by dots:
 header . encrypted key . iv . ciphertext . tag
 ```
 
-- **Header:** JSON naming the algorithms and the key id. It is not secret.
-- **Encrypted key:** a random AES key, encrypted with the recipient's RSA public key. Only the matching private key can recover it.
-- **IV:** a fresh random value for AES-GCM. It is not secret, but it must never repeat for the same key.
-- **Ciphertext:** the payload, encrypted with that AES key.
-- **Tag:** an authentication value over the header and the ciphertext. If either changes, decryption fails.
+- The header is JSON naming the algorithms and the key id. It is not secret.
+- The encrypted key is a random AES key, encrypted with the recipient's RSA public key. Only the matching private key can recover it.
+- The IV is a fresh random value for AES-GCM. It is not secret, but it must never repeat for the same key.
+- The ciphertext is the payload, encrypted with that AES key.
+- The tag is an authentication value over the header and the ciphertext. If either changes, decryption fails.
 
 This app uses `RSA-OAEP-256` to wrap the key and `A256GCM` for the content.
 
@@ -52,7 +52,7 @@ Open http://localhost:3000.
 3. Choose "Flip one character". One character in the ciphertext changes, the page marks it, and decryption stops at step 3 because the tag no longer matches.
 4. Choose "Different key". The browser tries a freshly generated private key and stops at step 2, because that key cannot open the encrypted key.
 
-The page writes the algorithm out by hand so each step is visible. In real code, use a library such as `jose`, which does this for you. A library also reports the same generic error for a bad key and a bad tag, so an attacker cannot tell which step failed. The by-hand version separates them because it is teaching, not defending.
+The page writes the algorithm out by hand so each step is visible. In real code, use a library such as `jose`, which does this for you. A library also reports the same generic error for a bad key and a bad tag, so an attacker cannot tell which step failed. The by-hand version reports each failure separately so you can see where it happened.
 
 ## How it works
 
@@ -161,7 +161,7 @@ The suite covers the round trip, `kid` binding, key validation, the size and key
 
 ## What this does not protect
 
-- `/secret` has no authentication. Anyone can register a key and receive a payload encrypted to it. This protects the wire, logs, and intermediaries, not access to the data.
+- `/secret` has no authentication. Anyone can register a key and receive a payload encrypted to it. The encryption covers data in transit and in logs. It does not control who can get the data.
 - The browser has to decrypt to display the poem. A compromised page or extension can read the plaintext.
 - Keys live in server memory. A restart clears them, and the client registers again on every load.
 - There is no rate limiting on `/register-key`. Put one in front of the app before exposing it.
@@ -169,14 +169,17 @@ The suite covers the round trip, `kid` binding, key validation, the size and key
 
 ## Troubleshooting
 
-- **Blank page or "Server unreachable":** check that the server is running on port 8000 and that `CORS_ORIGINS` includes the page's origin.
-- **Old keys:** clear the site's IndexedDB, or run `indexedDB.deleteDatabase("keyval-store")` in the console.
-- **Mixed content:** an HTTPS client cannot call an HTTP server.
+If the page is blank or says "Server unreachable", check that the server is running on port 8000 and that `CORS_ORIGINS` includes the page's origin.
+
+If keys look stale, clear the site's IndexedDB or run `indexedDB.deleteDatabase("keyval-store")` in the console.
+
+An HTTPS client cannot call an HTTP server, so serve both over the same scheme.
 
 ## Variations
 
-- **Key rotation:** generate a new keypair, which gives a new `kid`, register it, and keep the old private key until in-flight tokens expire.
-- **ECDH-ES instead of RSA:** use X25519 keys with `ECDH-ES+A256KW` and `A256GCM`, which `jose` supports. The flow stays the same. This is JWE ECDH-ES, not HPKE.
+To rotate keys, generate a new keypair, which gives a new `kid`, register it, and keep the old private key until in-flight tokens expire.
+
+To use ECDH-ES instead of RSA, generate X25519 keys and use `ECDH-ES+A256KW` with `A256GCM`, which `jose` supports. The flow stays the same. This is JWE ECDH-ES, not HPKE.
 
 ## License
 
