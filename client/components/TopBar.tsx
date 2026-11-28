@@ -11,7 +11,9 @@ export function TopBar({ status, kid }: TopBarProps) {
         {status === "ready" && kid && (
           <>
             <span className="status-dot status-ok" aria-hidden="true" />
-            Key registered<span className="status-kid">, kid <code>{kid.slice(0, 10)}…</code></span>
+            <span>
+              Key registered<span className="status-kid">, kid <code>{kid.slice(0, 10)}…</code></span>
+            </span>
           </>
         )}
         {status === "error" && (
