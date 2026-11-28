@@ -4,20 +4,22 @@ from pydantic import BaseModel
 from jwcrypto import jwk, jwe
 import base64
 import json
+import os
 import time
 
 app = FastAPI()
 
-# Allow your Next.js dev origin
+ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",")]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 MAX_CLIENT_KEYS = 10_000
+MAX_JWK_JSON_BYTES = 4096
 MIN_RSA_BITS = 2048
 
 # In-memory map: kid (RFC 7638 thumbprint) -> parsed public JWK
@@ -34,8 +36,11 @@ async def no_store(request: Request, call_next):
     return response
 
 def parse_public_rsa_jwk(raw: dict, kid: str) -> jwk.JWK:
+    serialized = json.dumps(raw)
+    if len(serialized) > MAX_JWK_JSON_BYTES:
+        raise HTTPException(413, "JWK is too large")
     try:
-        key = jwk.JWK.from_json(json.dumps(raw))
+        key = jwk.JWK.from_json(serialized)
     except Exception as e:
         raise HTTPException(400, f"Invalid JWK: {e}")
     if key.get("kty") != "RSA":
@@ -100,8 +105,7 @@ def get_secret(kid: str):
     protected_hdr = json.dumps({
         "alg": "RSA-OAEP-256",
         "enc": "A256GCM",
-        "kid": kid,
-        "typ": "JWE"
+        "kid": kid
     })
 
     token = jwe.JWE(

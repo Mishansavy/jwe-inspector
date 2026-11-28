@@ -23,6 +23,8 @@ __pycache__/
 # Env & OS junk
 .env
 .env.*
+!.env.example
+*.tsbuildinfo
 *.DS_Store
 .idea/
 .vscode/
