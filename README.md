@@ -1,99 +1,32 @@
-# FastAPI ↔ Next.js — JWE demo (client-side decryption)
+# JWE inspector
 
-A tiny project that sends **encrypted API responses** (JWE) from FastAPI and **decrypts only in the browser** (Next.js).  
-You’ll see a romantic poem rendered in the UI; everyone else (CDNs, logs, network tab) just sees an opaque JWE blob.
+A small FastAPI and Next.js app for learning what a JSON Web Encryption (JWE) token is. The server encrypts a poem to a key your browser generates. The browser then opens the token one step at a time, in front of you, and you can break it to see where it fails.
 
----
+The network only ever carries the encrypted token. The page shows that token in full, splits it into its five parts, and decrypts it by hand with the Web Crypto API.
 
-## Why this exists
+## What a JWE is
 
-- Keep plaintext **out of your infra and intermediaries**.
-- Browser holds the **private key**; server holds only the **public key**.
-- Protects against accidental logging, packet capture, and curious coworkers.
-- Caveat (always true for web apps): the user’s browser **must** decrypt to render, so if the browser is compromised, plaintext can leak.
-
----
-
-## How it works
-
-1. Browser creates an **RSA-OAEP** keypair on first load.
-2. It sends the **public JWK** + `kid` to the server (`/register-key`).
-3. Server encrypts the payload with a random **AES-256-GCM** key (CEK), **wraps** that CEK using the client public key (**RSA-OAEP**), and ships a **compact JWE**.
-4. Browser uses the **private key** to unwrap the CEK and decrypt locally.
-
----
-
-## Visual flow (Mermaid)
-
-### Sequence diagram
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant B as Browser (Next.js)
-    participant S as FastAPI Server
-    participant K as Key Store (in-memory)
-
-    Note over B: 1) Generate RSA-OAEP keypair<br/>private -> IndexedDB, public -> JWK + kid
-    B->>S: POST /register-key { kid, public_jwk }
-    S->>K: Save { kid -> public_jwk }
-    S-->>B: 200 OK
-
-    B->>S: GET /secret?kid={kid}
-    S->>K: Lookup public_jwk by kid
-    S->>S: Encrypt payload → JWE (RSA-OAEP wraps CEK, AES-256-GCM encrypts JSON)
-    S-->>B: { jwe: "<compact-jwe>" }
-
-    Note over B: 2) Import private JWK<br/>3) Unwrap CEK with RSA-OAEP<br/>4) Decrypt AES-GCM<br/>5) Render poem
-```
-
-### Data flow diagram
-
-```mermaid
-flowchart LR
-  subgraph Client
-    A[Private Key - IndexedDB] --> D[Decrypt JWE in JS]
-    D --> E[Render Poem]
-  end
-  subgraph Server
-    B[Public JWK by kid] --> C[Encrypt JSON to JWE]
-  end
-  C -->|compact JWE| D
+A compact JWE is five base64url strings joined by dots:
 
 ```
-
----
-
-## Stack
-
-- **Server:** FastAPI, `jwcrypto`
-- **Client:** Next.js (App Router), `jose`, `idb-keyval`
-
----
-
-## Folder structure
-
-```
-.
-├─ server/
-│  ├─ app.py
-│  └─ requirements.txt
-└─ client/
-   ├─ app/
-   │  ├─ layout.tsx
-   │  └─ page.tsx
-   ├─ lib/
-   │  └─ crypto.ts
-   ├─ package.json
-   ├─ tsconfig.json
-   └─ next-env.d.ts
+header . encrypted key . iv . ciphertext . tag
 ```
 
----
+- **Header:** JSON naming the algorithms and the key id. It is not secret.
+- **Encrypted key:** a random AES key, encrypted with the recipient's RSA public key. Only the matching private key can recover it.
+- **IV:** a fresh random value for AES-GCM. It is not secret, but it must never repeat for the same key.
+- **Ciphertext:** the payload, encrypted with that AES key.
+- **Tag:** an authentication value over the header and the ciphertext. If either changes, decryption fails.
 
-## Quick start
+This app uses `RSA-OAEP-256` to wrap the key and `A256GCM` for the content.
 
-### Server
+JWE is not JWS or JWT. A JWS is signed so you can check who wrote it, and it has three parts. A JWE is encrypted so only the recipient can read it, and it has five. A JWT is a claims format that can travel inside either one.
+
+## Run it
+
+You need Python 3.12 (the version this was tested on) and Node 18.17 or later.
+
+Server:
 
 ```bash
 cd server
@@ -102,19 +35,68 @@ pip install -r requirements.txt
 uvicorn app:app --reload --port 8000
 ```
 
-### Client
+Client:
 
 ```bash
 cd client
 npm install
 npm run dev
-# open http://localhost:3000
 ```
 
-You should see only the poem in the UI.  
-The `/secret` response body is a compact JWE string (check DevTools → Network).
+Open http://localhost:3000.
 
----
+## Using the inspector
+
+1. The token appears at the top with each part in its own color. The Parts list below it shows the size of each part. Select a part to see the decoded header JSON or a hex dump of its bytes.
+2. In "Decrypt it by hand", press Next step four times, or Run all. Each step shows its real output: the decoded header, the 32-byte AES key, the plaintext size with the verified tag, and finally the payload. The parts used by the current step are highlighted in the token.
+3. Choose "Flip one character". One character in the ciphertext changes, the page marks it, and decryption stops at step 3 because the tag no longer matches.
+4. Choose "Different key". The browser tries a freshly generated private key and stops at step 2, because that key cannot open the encrypted key.
+
+The page writes the algorithm out by hand so each step is visible. In real code, use a library such as `jose`, which does this for you. A library also reports the same generic error for a bad key and a bad tag, so an attacker cannot tell which step failed. The by-hand version separates them because it is teaching, not defending.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant S as FastAPI server
+    participant K as Key store
+
+    Note over B: Generate a non-extractable RSA keypair, kid is the JWK thumbprint
+    B->>S: POST /register-key with kid and public_jwk
+    S->>S: Check RSA, size, no private parts, kid equals thumbprint
+    S->>K: Save kid and public key
+    S-->>B: 200 OK
+
+    B->>S: GET /secret with kid
+    S->>K: Look up the public key
+    S->>S: Encrypt the JSON as a JWE
+    S-->>B: jwe, a five part compact token
+
+    Note over B: Unwrap the AES key, decrypt with AES-GCM, check the tag
+```
+
+The private key is created with `extractable: false` and stored in IndexedDB as a `CryptoKey`. Scripts on the page can ask it to decrypt, but cannot read or copy the key material.
+
+The `kid` is the RFC 7638 thumbprint of the public key. The server recomputes it, so nobody can register their own key under someone else's `kid`.
+
+## Project layout
+
+```
+server/
+  app.py              FastAPI app
+  tests/              pytest suite
+client/
+  app/                page, layout, styles
+  components/         one component per file
+  hooks/              session, decryption, part selection
+  lib/
+    crypto.ts         key generation and registration
+    jweManual.ts      the by-hand decrypt steps
+    jwe.ts            splitting the token, part descriptions
+    steps.ts          step and scenario definitions
+```
 
 ## API
 
@@ -122,42 +104,30 @@ The `/secret` response body is a compact JWE string (check DevTools → Network)
 
 Registers a client public key.
 
-**Request:**
-
 ```json
 {
-  "kid": "uuid-v4",
+  "kid": "<base64url SHA-256 thumbprint of the key>",
   "public_jwk": {
     "kty": "RSA",
     "n": "...",
     "e": "AQAB",
-    "alg": "RSA-OAEP",
+    "alg": "RSA-OAEP-256",
     "use": "enc",
     "key_ops": ["wrapKey", "encrypt"],
-    "kid": "uuid-v4"
+    "kid": "<same thumbprint>"
   }
 }
 ```
 
-**Response:**
+Returns `{ "ok": true }`. Errors:
 
-```json
-{ "ok": true }
-```
-
----
+- `400`: not an RSA key, modulus under 2048 bits, the JWK contains private parameters, or `kid` is not the key's thumbprint.
+- `413`: the JWK is larger than 4096 bytes of JSON.
+- `503`: the key store is full at 10,000 keys.
 
 ### `GET /secret?kid=...`
 
-Returns a compact JWE string containing the poem JSON.
-
-**Response:**
-
-```json
-{ "jwe": "eyJ...five.parts..." }
-```
-
-**Decrypted JSON shape:**
+Returns `{ "jwe": "<compact token>" }`. The decrypted payload looks like this:
 
 ```json
 {
@@ -168,89 +138,46 @@ Returns a compact JWE string containing the poem JSON.
 }
 ```
 
----
+An unknown `kid` returns `404`. Every response carries `Cache-Control: no-store`.
 
-## Crypto choices
+## Configuration
 
-- **Key wrapping:** RSA-OAEP (SHA-256)
-- **Content encryption:** AES-256-GCM
-- **Headers:** JWE protected header includes `alg`, `enc`, `kid`, `typ: JWE`
-- **JWK key_ops:** public → `wrapKey`, `encrypt`; private → `unwrapKey`, `decrypt`
+| Variable | Where | Default |
+| --- | --- | --- |
+| `CORS_ORIGINS` | server | `http://localhost:3000`, comma separated |
+| `NEXT_PUBLIC_API_URL` | client | `http://localhost:8000` |
 
----
+Copy `.env.example` in each folder to get started.
 
-## Security notes
+## Tests
 
-- Store the private key in IndexedDB.
-- Mark sensitive endpoints: `Cache-Control: no-store`.
-- Avoid logging bodies on the server — only metadata.
-- Harden the client:
-  - Decrypt in a Web Worker.
-  - Add a strict CSP (no inline, no eval).
-  - Optionally wrap the private key with a passphrase or protect it with WebAuthn.
+```bash
+cd server
+pip install -r requirements-dev.txt
+pytest
+```
 
----
+The suite covers the round trip, `kid` binding, key validation, the size and key-count limits, `no-store`, and CORS. The client has a type check: `npm run typecheck`.
+
+## What this does not protect
+
+- `/secret` has no authentication. Anyone can register a key and receive a payload encrypted to it. This protects the wire, logs, and intermediaries, not access to the data.
+- The browser has to decrypt to display the poem. A compromised page or extension can read the plaintext.
+- Keys live in server memory. A restart clears them, and the client registers again on every load.
+- There is no rate limiting on `/register-key`. Put one in front of the app before exposing it.
+- Next.js 14.2 has open security advisories that are fixed only in newer major versions. That is acceptable for a local demo. Upgrade before deploying.
 
 ## Troubleshooting
 
-**InvalidJWKOperation:**
+- **Blank page or "Server unreachable":** check that the server is running on port 8000 and that `CORS_ORIGINS` includes the page's origin.
+- **Old keys:** clear the site's IndexedDB, or run `indexedDB.deleteDatabase("keyval-store")` in the console.
+- **Mixed content:** an HTTPS client cannot call an HTTP server.
 
-```text
-"Encrypt key". Valid for: "['Encrypt content']"
-```
+## Variations
 
-Fix:
-
-```ts
-(pubJwk as any).key_ops = ["wrapKey", "encrypt"];
-(privJwk as any).key_ops = ["unwrapKey", "decrypt"];
-```
-
-Then clear IndexedDB or bump your IDB keys.
-
-**CORS errors:**  
-Edit `allow_origins` in `server/app.py`.
-
-**Old keys:**
-
-```js
-indexedDB.deleteDatabase("keyval-store");
-```
-
-**Blank UI despite valid network response:**
-
-- Check server is running on `:8000`.
-- Avoid mixed content (HTTPS client, HTTP server).
-
----
-
-## Key rotation
-
-1. Generate a new keypair client-side → new `kid`.
-2. POST `/register-key` with the new public JWK.
-3. Server starts using the new `kid`.
-4. Keep old private key for in-flight messages.
-5. Delete old `kid` after a grace period.
-
----
-
-## Upgrading to HPKE (optional)
-
-- Use **X25519 (ECDH)** + **ChaCha20-Poly1305 (HPKE)**.
-- Works with `jose` and modern libs.
-- Server: switch to ECDH-ES or HPKE.
-- Client: import EC private JWK.
-- Flow stays the same.
-
----
+- **Key rotation:** generate a new keypair, which gives a new `kid`, register it, and keep the old private key until in-flight tokens expire.
+- **ECDH-ES instead of RSA:** use X25519 keys with `ECDH-ES+A256KW` and `A256GCM`, which `jose` supports. The flow stays the same. This is JWE ECDH-ES, not HPKE.
 
 ## License
 
-MIT — adapt as you like.
-
----
-
-💡 Possible enhancements:
-
-- Web Worker decrypt path (keeps plaintext out of React state).
-- CSP snippet to block inline/eval scripts.
+MIT. See `LICENSE`.
