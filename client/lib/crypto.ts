@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval';
-import { compactDecrypt, exportJWK, calculateJwkThumbprint, JWK } from 'jose';
+import { exportJWK, calculateJwkThumbprint, JWK } from 'jose';
 
 // v3 stores a non-extractable CryptoKey instead of a private JWK
 const PRIVATE_KEY_IDB = 'jwe-demo:v3:privateKey';
@@ -7,9 +7,15 @@ const PUBLIC_KEY_IDB  = 'jwe-demo:v3:publicKeyJWK';
 const KID_IDB         = 'jwe-demo:v3:kid';
 
 const KEY_WRAP_ALG = 'RSA-OAEP-256';
-const CONTENT_ENC_ALG = 'A256GCM';
 
-export async function ensureKeypair() {
+const RSA_KEY_PARAMS: RsaHashedKeyGenParams = {
+  name: 'RSA-OAEP',
+  modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]),
+  hash: 'SHA-256',
+};
+
+async function loadOrCreateKeypair() {
   const [privateKey, pubJwk, kid] = await Promise.all([
     get(PRIVATE_KEY_IDB),
     get(PUBLIC_KEY_IDB),
@@ -20,16 +26,7 @@ export async function ensureKeypair() {
     return { privateKey: privateKey as CryptoKey, pubJwk: pubJwk as JWK, kid: kid as string };
   }
 
-  const keyPair = await window.crypto.subtle.generateKey(
-    {
-      name: 'RSA-OAEP',
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: 'SHA-256',
-    },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const keyPair = await window.crypto.subtle.generateKey(RSA_KEY_PARAMS, false, ['encrypt', 'decrypt']);
 
   const publicJwk = await exportJWK(keyPair.publicKey);
   const newKid = await calculateJwkThumbprint(publicJwk, 'sha256');
@@ -48,6 +45,19 @@ export async function ensureKeypair() {
   return { privateKey: keyPair.privateKey, pubJwk: publicJwk, kid: newKid };
 }
 
+let keypairPromise: ReturnType<typeof loadOrCreateKeypair> | null = null;
+
+// Memoized so React StrictMode's double effect run cannot create two keypairs
+export function ensureKeypair() {
+  keypairPromise ??= loadOrCreateKeypair();
+  return keypairPromise;
+}
+
+export async function generateThrowawayPrivateKey(): Promise<CryptoKey> {
+  const keyPair = await window.crypto.subtle.generateKey(RSA_KEY_PARAMS, false, ['encrypt', 'decrypt']);
+  return keyPair.privateKey;
+}
+
 export async function registerPublicKey(apiBase: string, pubJwk: JWK, kid: string) {
   const res = await fetch(`${apiBase}/register-key`, {
     method: 'POST',
@@ -56,12 +66,5 @@ export async function registerPublicKey(apiBase: string, pubJwk: JWK, kid: strin
     body: JSON.stringify({ kid, public_jwk: pubJwk }),
   });
   if (!res.ok) throw new Error(`Register failed: ${res.status}`);
-}
-
-export async function decryptJWE(compactJwe: string, privateKey: CryptoKey) {
-  const { plaintext } = await compactDecrypt(compactJwe, privateKey, {
-    keyManagementAlgorithms: [KEY_WRAP_ALG],
-    contentEncryptionAlgorithms: [CONTENT_ENC_ALG],
-  });
-  return JSON.parse(new TextDecoder().decode(plaintext));
+  return res.status;
 }

@@ -1,4 +1,7 @@
-export const metadata = { title: "JWE Demo" };
+import "./globals.css";
+import { bodyFont, headingFont, monoFont } from "@/lib/fonts";
+
+export const metadata = { title: "JWE inspector" };
 
 export default function RootLayout({
   children,
@@ -6,10 +9,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body style={{ fontFamily: "ui-sans-serif, system-ui", padding: 24 }}>
-        {children}
-      </body>
+    <html lang="en" className={`${headingFont.variable} ${bodyFont.variable} ${monoFont.variable}`}>
+      <body>{children}</body>
     </html>
   );
 }

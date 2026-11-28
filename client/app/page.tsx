@@ -1,115 +1,77 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ensureKeypair, registerPublicKey, decryptJWE } from "@/lib/crypto";
-
-const API_BASE = "http://localhost:8000";
-
-type PoemPayload = {
-  title: string;
-  author?: string;
-  poem: string;
-};
+import { PartDetail } from "@/components/PartDetail";
+import { PartList } from "@/components/PartList";
+import { PoemView } from "@/components/PoemView";
+import { Stepper } from "@/components/Stepper";
+import { TokenView } from "@/components/TokenView";
+import { TopBar } from "@/components/TopBar";
+import { useDecryption } from "@/hooks/useDecryption";
+import { useJweSession } from "@/hooks/useJweSession";
+import { usePartSelection } from "@/hooks/usePartSelection";
+import { STEP_DEFS, describeScenario } from "@/lib/steps";
 
 export default function Home() {
-  const [poem, setPoem] = useState<PoemPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const session = useJweSession();
+  const decryption = useDecryption(session.parts, session.privateKey);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        // Create/load browser keypair and register pubkey
-        const { privateKey, pubJwk, kid } = await ensureKeypair();
-        await registerPublicKey(API_BASE, pubJwk, kid);
-
-        // Fetch the JWE and decrypt locally
-        const res = await fetch(
-          `${API_BASE}/secret?kid=${encodeURIComponent(kid)}`,
-          { cache: "no-store" }
-        );
-        if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
-        const { jwe } = await res.json();
-        const data = (await decryptJWE(jwe, privateKey)) as PoemPayload;
-
-        setPoem(data);
-      } catch (e: any) {
-        setError(e.message || String(e));
-      }
-    })();
-  }, []);
+  const focusStep = decryption.failure?.stepIndex ?? Math.min(decryption.completed, STEP_DEFS.length - 1);
+  const involved = STEP_DEFS[focusStep].involves;
+  const [selected, setSelected] = usePartSelection(involved);
 
   return (
-    <main
-      style={{
-        minHeight: "100dvh",
-        display: "grid",
-        placeItems: "center",
-        background: "linear-gradient(180deg, #10131A, #0B0F17 60%, #0A0D14)",
-        color: "#E8ECF1",
-        padding: "24px",
-      }}
-    >
-      <div
-        style={{
-          maxWidth: 760,
-          width: "100%",
-          background: "rgba(255,255,255,0.04)",
-          border: "1px solid rgba(255,255,255,0.08)",
-          borderRadius: 24,
-          padding: "28px 28px 32px",
-          boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
-        }}
-      >
-        {!poem && !error && <div style={{ opacity: 0.8 }}>Decrypting…</div>}
+    <>
+      <TopBar status={session.status} kid={session.kid} />
+      <main className="shell">
+        {session.error && <p className="error">{session.error}</p>}
 
-        {error && (
-          <pre
-            style={{
-              padding: 12,
-              background: "#35161a",
-              border: "1px solid #8a2d3b",
-              color: "#ffd6dc",
-              whiteSpace: "pre-wrap",
-              borderRadius: 12,
-            }}
-          >
-            {error}
-          </pre>
+        {decryption.workingParts && (
+          <>
+            <section className="area-token">
+              <h2 className="section-heading">Token</h2>
+              <TokenView
+                parts={decryption.workingParts}
+                selected={selected}
+                involved={involved}
+                markIndex={decryption.markIndex}
+                onSelect={setSelected}
+              />
+            </section>
+
+            <section className="area-stepper">
+              <Stepper
+                scenario={decryption.scenario}
+                scenarioNote={describeScenario(
+                  decryption.scenario,
+                  decryption.original,
+                  decryption.workingParts,
+                  decryption.markIndex
+                )}
+                completed={decryption.completed}
+                outputs={decryption.outputs}
+                failure={decryption.failure}
+                running={decryption.running}
+                onScenarioChange={decryption.selectScenario}
+                onNext={decryption.runNext}
+                onRunAll={decryption.runAll}
+                onReset={decryption.reset}
+              />
+            </section>
+
+            <section className="area-inspector">
+              <h2 className="section-heading">Parts</h2>
+              <PartList parts={decryption.workingParts} selected={selected} onSelect={setSelected} />
+              <PartDetail name={selected} parts={decryption.workingParts} />
+            </section>
+          </>
         )}
 
-        {poem && (
-          <article>
-            <h1
-              style={{
-                fontFamily: "Georgia, ui-serif, serif",
-                fontSize: 36,
-                lineHeight: 1.15,
-                margin: "0 0 10px",
-                letterSpacing: 0.2,
-              }}
-            >
-              {poem.title}
-            </h1>
-            {poem.author && (
-              <div style={{ opacity: 0.7, marginBottom: 20, fontSize: 15 }}>
-                by {poem.author}
-              </div>
-            )}
-
-            <div
-              style={{
-                fontFamily: "Georgia, ui-serif, serif",
-                fontSize: 20,
-                lineHeight: 1.6,
-                whiteSpace: "pre-wrap",
-                letterSpacing: 0.2,
-              }}
-            >
-              {poem.poem}
-            </div>
-          </article>
+        {decryption.payload && (
+          <section className="area-payload">
+            <PoemView payload={decryption.payload} />
+          </section>
         )}
-      </div>
-    </main>
+      </main>
+    </>
   );
 }
