@@ -1,8 +1,13 @@
 # JWE inspector
 
+[![CI](https://github.com/Mishansavy/jwe-inspector/actions/workflows/ci.yml/badge.svg)](https://github.com/Mishansavy/jwe-inspector/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A small FastAPI and Next.js app for learning what a JSON Web Encryption (JWE) token is. The server encrypts a poem to a key your browser generates. The browser then opens the token one step at a time, in front of you, and you can break it to see where it fails.
 
 The network only ever carries the encrypted token. The page shows that token in full, splits it into its five parts, and decrypts it by hand with the Web Crypto API.
+
+![The inspector showing a token split into five colored parts, with the decrypt stepper on the right](docs/inspector.png)
 
 ## What a JWE is
 
@@ -25,6 +30,11 @@ JWE is not JWS or JWT. A JWS is signed so you can check who wrote it, and it has
 ## Run it
 
 You need Python 3.12 (the version this was tested on) and Node 18.17 or later.
+
+```bash
+git clone https://github.com/Mishansavy/jwe-inspector.git
+cd jwe-inspector
+```
 
 Server:
 
@@ -181,6 +191,10 @@ To rotate keys, generate a new keypair, which gives a new `kid`, register it, an
 
 To use ECDH-ES instead of RSA, generate X25519 keys and use `ECDH-ES+A256KW` with `A256GCM`, which `jose` supports. The flow stays the same. This is JWE ECDH-ES, not HPKE.
 
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines, and [SECURITY.md](SECURITY.md) for how to report a problem.
+
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
